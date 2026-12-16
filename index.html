@@ -24,7 +24,7 @@ button.ghost{background:#2a3748;color:var(--ink);font-weight:400;padding:8px 12p
 input{background:#243040;color:var(--ink);text-align:center;font-size:20px;letter-spacing:.25em;width:100%}
 #joinBox{display:grid;gap:8px}
 #err{color:var(--bad)}
-.top{display:flex;gap:8px;align-items:center}.top b{font-size:22px;letter-spacing:.12em}.top .ghost:first-of-type{margin-left:auto}
+.top{display:flex;gap:8px;align-items:center}.top b{font-size:22px;letter-spacing:.12em}#leave{margin-left:auto}
 #status{font-weight:600;min-height:24px}.check{color:var(--bad)}.mate{color:var(--ac);font-size:22px}
 #toast{background:var(--bad);color:#fff;font-weight:600;padding:8px 12px;border-radius:8px;opacity:0;transition:opacity .2s;min-height:38px}
 #toast.on{opacity:1}
@@ -43,6 +43,11 @@ input{background:#243040;color:var(--ink);text-align:center;font-size:20px;lette
 @keyframes fall{0%{transform:rotate(0)}60%{transform:rotate(97deg)}80%{transform:rotate(84deg)}100%{transform:rotate(90deg)}}
 .shake{animation:shake .45s infinite}.fall{animation:fall .9s ease-in forwards}.down{transform:rotate(90deg)}
 @media(prefers-reduced-motion:reduce){.shake{animation-iteration-count:3}}
+#aiBox{display:grid;gap:8px}#aiBox button{background:#2a3748;color:var(--ink);font-weight:600}
+#promo{position:fixed;inset:0;background:rgba(10,14,20,.75);display:grid;place-items:center;z-index:5}
+.pbox{background:var(--bg);border:1px solid #3a4a5f;border-radius:14px;padding:16px;display:grid;gap:12px;text-align:center}
+#pbtns{display:flex;gap:8px}
+#pbtns button{background:var(--l);padding:0;width:68px;height:68px;display:grid;place-items:center}
 </style>
 </head>
 <body>
@@ -55,11 +60,16 @@ input{background:#243040;color:var(--ink);text-align:center;font-size:20px;lette
     <input id="code" inputmode="numeric" maxlength="6" placeholder="Davet kodu">
     <button id="go">Odaya gir</button>
   </div>
+  <button id="aiBtn" class="ghost">Bilgisayara karşı</button>
+  <div id="aiBox" hidden>
+    <button data-l="1">Kolay</button><button data-l="2">Normal</button><button data-l="3">Zor</button>
+    <button data-l="4">Usta</button><button data-l="5">Büyük Usta</button>
+  </div>
   <p id="err"></p>
 </main>
 
 <main id="game" hidden>
-  <div class="top"><span>Oda <b id="rc"></b></span><button id="copy" class="ghost">Kodu kopyala</button><button id="leave" class="ghost">Çık</button></div>
+  <div class="top"><span id="rcw">Oda <b id="rc"></b></span><button id="copy" class="ghost">Kodu kopyala</button><button id="leave" class="ghost">Çık</button></div>
   <div id="who"></div>
   <div id="status"></div>
   <div id="toast"></div>
@@ -67,9 +77,12 @@ input{background:#243040;color:var(--ink);text-align:center;font-size:20px;lette
   <button id="again" hidden>Yeniden oyna</button>
 </main>
 
+<div id="promo" hidden><div class="pbox"><b>Piyon hangi taş olsun?</b><div id="pbtns"></div></div></div>
+
 <script>
 const $=s=>document.querySelector(s),GL={k:"♚",q:"♛",r:"♜",b:"♝",n:"♞",p:"♟"},VS="\uFE0E",nm=c=>c==="w"?"Beyaz":"Siyah";
-let me=null,S=null,PCS={},raw="",sel=null,fell=false,tt,timer;
+const LV=["Kolay","Normal","Zor","Usta","Büyük Usta"];
+let me=null,S=null,PCS={},raw="",sel=null,fell=false,pend=null,tt,timer;
 try{me=JSON.parse(sessionStorage.mld||"null")}catch(e){}
 const post=(p,b)=>fetch("/api/"+p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}).then(r=>r.json());
 
@@ -117,11 +130,24 @@ function draw(){
   else if(S.result==="mat"){t=`Mat! ${nm(S.turn==="w"?"b":"w")} kazandı`;cls="mate"}
   else if(S.result){t="Berabere";}
   else if(S.kingSq){t=S.turn===S.you?"Şah çekildi! Şahını kurtar":"Şah! Rakibin şahı tehdit altında";cls="check"}
-  else t=S.turn===S.you?"Sıra sende":"Rakibin düşünüyor…";
-  $("#who").textContent="Sen "+nm(S.you)+" oynuyorsun";
+  else t=S.turn===S.you?"Sıra sende":(S.ai?"Bilgisayar düşünüyor…":"Rakibin düşünüyor…");
+  $("#who").textContent="Sen "+nm(S.you)+" oynuyorsun"+(S.ai?" · Bilgisayar: "+LV[S.ai-1]:"");
+  $("#rcw").hidden=$("#copy").hidden=!!S.ai;
   const st=$("#status");st.textContent=t;st.className=cls;
   $("#again").hidden=!S.result;
 }
+const send=(from,to,promo)=>post("move",{...me,from,to,promo}).then(poll);
+function askPromo(){
+  const w=S.you==="w",box=$("#pbtns");box.innerHTML="";
+  for(const k of "qrbn"){
+    const x=document.createElement("button");
+    x.innerHTML=`<span class="pc ${w?"w":"b"}">${GL[k]+VS}</span>`;
+    x.onclick=()=>{$("#promo").hidden=true;send(pend.from,pend.to,k)};
+    box.append(x);
+  }
+  $("#promo").hidden=false;draw();
+}
+$("#promo").onclick=e=>{if(e.target.id==="promo"){$("#promo").hidden=true;pend=null}};
 function warn(){
   const t=$("#toast");t.textContent="Bu taş şahı koruyor!";t.classList.add("on");
   clearTimeout(tt);tt=setTimeout(()=>t.classList.remove("on"),4000);
@@ -130,12 +156,16 @@ function click(q){
   if(!S||S.result||S.waiting||S.turn!==S.you)return;
   const p=PCS[q],own=p&&(p===p.toUpperCase())===(S.you==="w");
   if(sel&&(S.legal[sel]||[]).includes(q)){
-    const from=sel;sel=null;post("move",{...me,from,to:q}).then(poll);return;
+    const from=sel;sel=null;
+    if(PCS[from].toLowerCase()==="p"&&(q[1]==="8"||q[1]==="1")){pend={from,to:q};askPromo();return}
+    send(from,q,"");return;
   }
   if(own){sel=q;draw();if(S.pinned.includes(q)&&!S.legal[q])warn();return}
   if(sel&&S.pinned.includes(sel))warn();
   sel=null;draw();
 }
+$("#aiBtn").onclick=()=>{$("#aiBox").hidden=!$("#aiBox").hidden};
+document.querySelectorAll("#aiBox button").forEach(b=>b.onclick=()=>post("create",{ai:+b.dataset.l}).then(enter));
 $("#create").onclick=()=>post("create",{}).then(enter);
 $("#joinBtn").onclick=()=>{$("#joinBox").hidden=false;$("#code").focus()};
 $("#go").onclick=()=>post("join",{code:$("#code").value.replace(/\D/g,"")}).then(enter);
