@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mld Chess</title>
+<meta name="theme-color" content="#1b2430">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.json">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#1b2430;--ink:#e8edf3;--l:#d6dfe9;--d:#6a84a2;--ac:#f4b942;--bad:#e5484d}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:16px/1.4 "Bricolage Grotesque",system-ui,sans-serif;display:grid;place-items:center;padding:16px}
+main{width:min(94vw,520px);display:grid;gap:12px}
+h1{font-size:46px;font-weight:800;margin:0;letter-spacing:-.03em}
+p{margin:0;color:#93a1b3}
+button,input{font:inherit;border:0;border-radius:10px;padding:12px 16px}
+button{background:var(--ac);color:#1b2430;font-weight:700;cursor:pointer}
+button.ghost{background:#2a3748;color:var(--ink);font-weight:400;padding:8px 12px}
+input{background:#243040;color:var(--ink);text-align:center;font-size:20px;letter-spacing:.25em;width:100%}
+#joinBox{display:grid;gap:8px}
+#err{color:var(--bad)}
+.top{display:flex;gap:8px;align-items:center}.top b{font-size:22px;letter-spacing:.12em}.top .ghost:first-of-type{margin-left:auto}
+#status{font-weight:600;min-height:24px}.check{color:var(--bad)}.mate{color:var(--ac);font-size:22px}
+#toast{background:var(--bad);color:#fff;font-weight:600;padding:8px 12px;border-radius:8px;opacity:0;transition:opacity .2s;min-height:38px}
+#toast.on{opacity:1}
+#board{display:grid;grid-template:repeat(8,1fr)/repeat(8,1fr);width:100%;aspect-ratio:1;border-radius:6px;overflow:hidden}
+.sq{position:relative;display:grid;place-items:center;cursor:pointer}
+.sq.l{background-color:var(--l)}.sq.d{background-color:var(--d)}
+.sq.last{box-shadow:inset 0 0 0 100px rgba(244,185,66,.3)}
+.sq.sel{background-color:var(--ac)}
+.sq.chk{background-image:radial-gradient(circle,rgba(229,72,77,.9),transparent 75%)}
+.sq.hint::after{content:"";position:absolute;inset:36%;border-radius:50%;background:rgba(27,36,48,.45)}
+.sq.cap{outline:4px solid rgba(27,36,48,.5);outline-offset:-4px}
+.pc{display:block;font-size:min(10vw,52px);line-height:1;pointer-events:none;transform-origin:50% 85%}
+.pc.w{color:#fff;text-shadow:0 0 2px #000,0 0 2px #000,0 1px 3px #000}
+.pc.b{color:#0e131a;text-shadow:0 0 2px #dfe7f0,0 0 1px #dfe7f0}
+@keyframes shake{0%,100%{transform:translateX(0)}20%{transform:translateX(-4px) rotate(-7deg)}40%{transform:translateX(4px) rotate(7deg)}60%{transform:translateX(-3px) rotate(-5deg)}80%{transform:translateX(3px) rotate(5deg)}}
+@keyframes fall{0%{transform:rotate(0)}60%{transform:rotate(97deg)}80%{transform:rotate(84deg)}100%{transform:rotate(90deg)}}
+.shake{animation:shake .45s infinite}.fall{animation:fall .9s ease-in forwards}.down{transform:rotate(90deg)}
+@media(prefers-reduced-motion:reduce){.shake{animation-iteration-count:3}}
+</style>
+</head>
+<body>
+<main id="lobby">
+  <h1>Mld Chess</h1>
+  <p>Arkadaşınla özel bir odada satranç oyna.</p>
+  <button id="create">Oda aç</button>
+  <button id="joinBtn" class="ghost">Farklı odaya gir</button>
+  <div id="joinBox" hidden>
+    <input id="code" inputmode="numeric" maxlength="6" placeholder="Davet kodu">
+    <button id="go">Odaya gir</button>
+  </div>
+  <p id="err"></p>
+</main>
+
+<main id="game" hidden>
+  <div class="top"><span>Oda <b id="rc"></b></span><button id="copy" class="ghost">Kodu kopyala</button><button id="leave" class="ghost">Çık</button></div>
+  <div id="who"></div>
+  <div id="status"></div>
+  <div id="toast"></div>
+  <div id="board"></div>
+  <button id="again" hidden>Yeniden oyna</button>
+</main>
+
+<script>
+const $=s=>document.querySelector(s),GL={k:"♚",q:"♛",r:"♜",b:"♝",n:"♞",p:"♟"},VS="\uFE0E",nm=c=>c==="w"?"Beyaz":"Siyah";
+let me=null,S=null,PCS={},raw="",sel=null,fell=false,tt,timer;
+try{me=JSON.parse(sessionStorage.mld||"null")}catch(e){}
+const post=(p,b)=>fetch("/api/"+p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}).then(r=>r.json());
+
+function enter(d){
+  if(d.error){$("#err").textContent=d.error;return}
+  me={code:d.code,pid:d.pid};try{sessionStorage.mld=JSON.stringify(me)}catch(e){}
+  $("#lobby").hidden=true;$("#game").hidden=false;
+  $("#rc").textContent=d.code.replace(/(\d{3})(\d{3})/,"$1 $2");
+  raw="";sel=null;fell=false;poll();clearInterval(timer);timer=setInterval(poll,1000);
+}
+function leave(msg){
+  clearInterval(timer);me=null;try{sessionStorage.removeItem("mld")}catch(e){}
+  $("#game").hidden=true;$("#lobby").hidden=false;$("#err").textContent=msg||"";
+}
+async function poll(){
+  if(!me)return;
+  try{
+    const r=await fetch(`/api/state/${me.code}?pid=${me.pid}`);
+    if(r.status===404){leave("Oda bulunamadı veya süresi doldu.");return}
+    const j=await r.json(),k=JSON.stringify(j);
+    if(k!==raw){raw=k;S=j;sel=null;draw()}
+  }catch(e){}
+}
+function draw(){
+  const P={};
+  S.fen.split(" ")[0].split("/").forEach((row,i)=>{let f=0;for(const c of row){if(c>="1"&&c<="8")f+=+c;else P["abcdefgh"[f++]+(8-i)]=c}});
+  PCS=P;
+  const flip=S.you==="b",B=$("#board"),tg=sel?S.legal[sel]||[]:[];
+  B.innerHTML="";
+  if(S.result!=="mat")fell=false;
+  for(let r=0;r<8;r++)for(let f=0;f<8;f++){
+    const fi=flip?7-f:f,ra=flip?r+1:8-r,q="abcdefgh"[fi]+ra,p=P[q],d=document.createElement("div");
+    d.className="sq "+((fi+ra)%2?"d":"l")+(q===sel?" sel":"")+(S.last.includes(q)?" last":"")
+      +(tg.includes(q)?(p?" cap":" hint"):"")+(q===S.kingSq?" chk":"");
+    if(p){
+      const s=document.createElement("span");let c="pc "+(p===p.toUpperCase()?"w":"b");
+      if(q===S.kingSq)c+=S.result==="mat"?(fell?" down":" fall"):" shake";
+      s.className=c;s.textContent=GL[p.toLowerCase()]+VS;d.append(s);
+    }
+    d.onclick=()=>click(q);B.append(d);
+  }
+  if(S.result==="mat")fell=true;
+  let t="",cls="";
+  if(S.waiting)t="Arkadaşın bekleniyor. Davet kodunu ona gönder.";
+  else if(S.result==="mat"){t=`Mat! ${nm(S.turn==="w"?"b":"w")} kazandı`;cls="mate"}
+  else if(S.result){t="Berabere";}
+  else if(S.kingSq){t=S.turn===S.you?"Şah çekildi! Şahını kurtar":"Şah! Rakibin şahı tehdit altında";cls="check"}
+  else t=S.turn===S.you?"Sıra sende":"Rakibin düşünüyor…";
+  $("#who").textContent="Sen "+nm(S.you)+" oynuyorsun";
+  const st=$("#status");st.textContent=t;st.className=cls;
+  $("#again").hidden=!S.result;
+}
+function warn(){
+  const t=$("#toast");t.textContent="Bu taş şahı koruyor!";t.classList.add("on");
+  clearTimeout(tt);tt=setTimeout(()=>t.classList.remove("on"),4000);
+}
+function click(q){
+  if(!S||S.result||S.waiting||S.turn!==S.you)return;
+  const p=PCS[q],own=p&&(p===p.toUpperCase())===(S.you==="w");
+  if(sel&&(S.legal[sel]||[]).includes(q)){
+    const from=sel;sel=null;post("move",{...me,from,to:q}).then(poll);return;
+  }
+  if(own){sel=q;draw();if(S.pinned.includes(q)&&!S.legal[q])warn();return}
+  if(sel&&S.pinned.includes(sel))warn();
+  sel=null;draw();
+}
+$("#create").onclick=()=>post("create",{}).then(enter);
+$("#joinBtn").onclick=()=>{$("#joinBox").hidden=false;$("#code").focus()};
+$("#go").onclick=()=>post("join",{code:$("#code").value.replace(/\D/g,"")}).then(enter);
+$("#again").onclick=()=>post("rematch",me).then(poll);
+$("#leave").onclick=()=>leave("");
+$("#copy").onclick=()=>{navigator.clipboard?.writeText(me.code)?.then(()=>{$("#copy").textContent="Kopyalandı";setTimeout(()=>$("#copy").textContent="Kodu kopyala",1500)})};
+if(me)enter(me);
+</script>
+</body>
+</html>
